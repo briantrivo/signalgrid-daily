@@ -1,0 +1,9 @@
+{
+  "name": "signalgrid-daily",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "SignalGrid Daily — 60-Second Daily UTC Signal Relay for Reddit Devvit Web",
+  "scripts": {
+    "test": "node --test tests/dailyPuzzleEngine.test.mjs tests/redditLeaderboardService.test.mjs"
+  }
+}

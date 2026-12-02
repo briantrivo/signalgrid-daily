@@ -1,0 +1,23 @@
+{
+  "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
+  "name": "signalgrid-daily",
+  "post": {
+    "dir": "web",
+    "entrypoints": {
+      "default": {
+        "html": "index.html",
+        "height": "tall"
+      }
+    }
+  },
+  "server": {
+    "dir": "src",
+    "entry": "redditLeaderboardService.mjs"
+  },
+  "permissions": {
+    "redis": true,
+    "reddit": {
+      "enable": true
+    }
+  }
+}

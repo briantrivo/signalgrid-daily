@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SignalGrid Daily — Devvit Web Preview</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #131b31;
+      --border: #26355a;
+      --wire-off: #3f4f75;
+      --wire-on: #00f5a0;
+      --accent: #38bdf8;
+      --text: #eef4ff;
+      --muted: #93a4c8;
+    }
+    * { box-sizing: border-box; font-family: "Segoe UI", system-ui, sans-serif; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      padding: 16px;
+    }
+    .frame {
+      width: 100%;
+      max-width: 680px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    h1 { margin: 0; font-size: 20px; letter-spacing: 0.4px; }
+    .badge {
+      background: rgba(0, 245, 160, 0.12);
+      color: var(--wire-on);
+      border: 1px solid rgba(0, 245, 160, 0.4);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .hud {
+      display: flex;
+      gap: 16px;
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 16px;
+    }
+    .hud strong { color: var(--text); }
+    .board-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin: 12px 0 16px;
+    }
+    .port-tag {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: #1a2544;
+      border: 1px solid var(--border);
+      text-align: center;
+      min-width: 56px;
+    }
+    .port-tag.active { border-color: var(--wire-on); color: var(--wire-on); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(5, 64px);
+      grid-template-rows: repeat(5, 64px);
+      gap: 6px;
+    }
+    .tile {
+      width: 64px;
+      height: 64px;
+      background: #0f162b;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.1s ease, border-color 0.15s ease;
+    }
+    .tile:hover { border-color: var(--accent); }
+    .tile.locked { cursor: default; background: #162242; }
+    .tile.energized { border-color: rgba(0, 245, 160, 0.55); box-shadow: inset 0 0 12px rgba(0, 245, 160, 0.15); }
+    .actions {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    button {
+      background: var(--accent);
+      color: #04101d;
+      border: none;
+      padding: 9px 16px;
+      border-radius: 8px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: #1e2a4a;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    pre {
+      background: #090e1c;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      margin-top: 12px;
+      display: none;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <header>
+      <div>
+        <h1>⚡ SignalGrid Daily</h1>
+        <div style="font-size:12px;color:var(--muted)" id="dateLabel">UTC Daily Circuit</div>
+      </div>
+      <span class="badge" id="statusBadge">ROUTING SIGNAL...</span>
+    </header>
+    <div class="hud">
+      <span>Moves: <strong id="movesVal">0</strong></span>
+      <span>Par: <strong id="parVal">-</strong></span>
+      <span>Time: <strong id="timeVal">0.0s</strong></span>
+      <span>Powered: <strong id="powVal">1/25</strong></span>
+    </div>
+    <div class="board-wrap">
+      <div class="port-tag active">EMITTER<br/>⚡ IN</div>
+      <div class="grid" id="grid"></div>
+      <div class="port-tag" id="receiverTag">TARGET<br/>📡 OUT</div>
+    </div>
+    <div class="actions">
+      <div style="display:flex;gap:8px;">
+        <button id="resetBtn" class="secondary">Reset Today</button>
+        <button id="shareBtn" disabled>Copy Reddit Share Card</button>
+      </div>
+      <span style="font-size:12px;color:var(--muted)">Click any unlocked tile to rotate 90° CW</span>
+    </div>
+    <pre id="sharePreview"></pre>
+  </div>
+
+  <script type="module">
+    import {
+      generateDailyBoard,
+      rotateTile,
+      evaluateBoard,
+      scoreAttempt,
+      formatRedditShareGrid,
+      DIR_N, DIR_E, DIR_S, DIR_W,
+    } from "../src/dailyPuzzleEngine.mjs";
+
+    const dateStr = new Date().toISOString().slice(0, 10);
+    document.getElementById("dateLabel").textContent = `Daily UTC Puzzle · ${dateStr}`;
+
+    let board = generateDailyBoard(dateStr);
+    let moves = 0;
+    let startMs = performance.now();
+    let finishedMs = null;
+
+    const gridEl = document.getElementById("grid");
+    const movesVal = document.getElementById("movesVal");
+    const parVal = document.getElementById("parVal");
+    const timeVal = document.getElementById("timeVal");
+    const powVal = document.getElementById("powVal");
+    const statusBadge = document.getElementById("statusBadge");
+    const receiverTag = document.getElementById("receiverTag");
+    const shareBtn = document.getElementById("shareBtn");
+    const sharePreview = document.getElementById("sharePreview");
+
+    function renderTileSvg(mask, energized, locked) {
+      const color = energized ? "#00f5a0" : "#516491";
+      const lines = [];
+      if (mask & DIR_N) lines.push(`<line x1="32" y1="32" x2="32" y2="0" stroke="${color}" stroke-width="8" stroke-linecap="round"/>`);
+      if (mask & DIR_E) lines.push(`<line x1="32" y1="32" x2="64" y2="32" stroke="${color}" stroke-width="8" stroke-linecap="round"/>`);
+      if (mask & DIR_S) lines.push(`<line x1="32" y1="32" x2="32" y2="64" stroke="${color}" stroke-width="8" stroke-linecap="round"/>`);
+      if (mask & DIR_W) lines.push(`<line x1="32" y1="32" x2="0" y2="32" stroke="${color}" stroke-width="8" stroke-linecap="round"/>`);
+      const node = `<circle cx="32" cy="32" r="${locked ? 9 : 6}" fill="${color}"/>`;
+      return `<svg width="64" height="64" viewBox="0 0 64 64">${lines.join("")}${node}</svg>`;
+    }
+
+    function render() {
+      const status = evaluateBoard(board.cells);
+      parVal.textContent = String(board.parMoves);
+      movesVal.textContent = String(moves);
+      powVal.textContent = `${status.poweredCount}/25`;
+      receiverTag.classList.toggle("active", status.solved);
+      gridEl.innerHTML = "";
+
+      for (let r = 0; r < board.size; r++) {
+        for (let c = 0; c < board.size; c++) {
+          const cell = board.cells[r][c];
+          const el = document.createElement("div");
+          el.className = "tile" + (cell.locked ? " locked" : "") + (status.energized[r][c] ? " energized" : "");
+          el.innerHTML = renderTileSvg(cell.mask, status.energized[r][c], cell.locked);
+          if (!cell.locked && !status.solved) {
+            el.addEventListener("click", () => {
+              moves++;
+              rotateTile(board, r, c);
+              render();
+            });
+          }
+          gridEl.appendChild(el);
+        }
+      }
+
+      if (status.solved) {
+        if (finishedMs === null) finishedMs = performance.now() - startMs;
+        const score = scoreAttempt({
+          solved: true,
+          moves,
+          elapsedMs: finishedMs,
+          parMoves: board.parMoves,
+          streakDays: 1,
+        });
+        statusBadge.textContent = `SOLVED · ${score.totalScore} PTS (${score.rankTier})`;
+        shareBtn.disabled = false;
+        const card = formatRedditShareGrid({
+          date: dateStr,
+          cells: board.cells,
+          status,
+          moves,
+          elapsedMs: finishedMs,
+          score,
+        });
+        sharePreview.textContent = card;
+        sharePreview.style.display = "block";
+      } else {
+        statusBadge.textContent = "ROUTING SIGNAL...";
+        shareBtn.disabled = true;
+        sharePreview.style.display = "none";
+      }
+    }
+
+    document.getElementById("resetBtn").addEventListener("click", () => {
+      board = generateDailyBoard(dateStr);
+      moves = 0;
+      startMs = performance.now();
+      finishedMs = null;
+      render();
+    });
+
+    shareBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(sharePreview.textContent);
+        shareBtn.textContent = "Copied!";
+        setTimeout(() => (shareBtn.textContent = "Copy Reddit Share Card"), 1500);
+      } catch {
+        shareBtn.textContent = "Select & Copy Above";
+      }
+    });
+
+    setInterval(() => {
+      const elapsed = finishedMs !== null ? finishedMs : performance.now() - startMs;
+      timeVal.textContent = `${(elapsed / 1000).toFixed(1)}s`;
+    }, 100);
+
+    render();
+  </script>
+</body>
+</html>
