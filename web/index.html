@@ -98,6 +98,7 @@
       transition: transform 0.1s ease, border-color 0.15s ease;
     }
     .tile:hover { border-color: var(--accent); }
+    .tile.selected { outline: 2px solid var(--accent); outline-offset: 2px; }
     .tile.locked { cursor: default; background: #162242; }
     .tile.energized { border-color: rgba(0, 245, 160, 0.55); box-shadow: inset 0 0 12px rgba(0, 245, 160, 0.15); }
     .actions {
@@ -148,6 +149,8 @@
       <span>Par: <strong id="parVal">-</strong></span>
       <span>Time: <strong id="timeVal">0.0s</strong></span>
       <span>Powered: <strong id="powVal">1/25</strong></span>
+      <span>Streak: <strong id="streakVal">0d</strong></span>
+      <span>Best: <strong id="bestVal">-</strong></span>
     </div>
     <div class="board-wrap">
       <div class="port-tag active">EMITTER<br/>⚡ IN</div>
@@ -155,11 +158,12 @@
       <div class="port-tag" id="receiverTag">TARGET<br/>📡 OUT</div>
     </div>
     <div class="actions">
-      <div style="display:flex;gap:8px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button id="resetBtn" class="secondary">Reset Today</button>
+        <button id="soundBtn" class="secondary">Sound: ON</button>
         <button id="shareBtn" disabled>Copy Reddit Share Card</button>
       </div>
-      <span style="font-size:12px;color:var(--muted)">Click any unlocked tile to rotate 90° CW</span>
+      <span style="font-size:12px;color:var(--muted)">Click/tap or Arrows + Space to rotate 90° CW</span>
     </div>
     <pre id="sharePreview"></pre>
   </div>
@@ -181,16 +185,64 @@
     let moves = 0;
     let startMs = performance.now();
     let finishedMs = null;
+    let cursor = { r: 2, c: 1 };
+    let soundEnabled = localStorage.getItem("signalgrid_sound") !== "off";
+    let audioCtx = null;
+
+    function playTone(freq, dur = 0.06, type = "triangle", gainVal = 0.06) {
+      if (!soundEnabled) return;
+      try {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(gainVal, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + dur);
+      } catch {
+        // ignore audio restriction before gesture
+      }
+    }
+
+    function readStats() {
+      try {
+        return JSON.parse(localStorage.getItem("signalgrid_stats_v1") || "{}");
+      } catch {
+        return {};
+      }
+    }
+
+    function recordSolveStats(scoreTotal) {
+      const s = readStats();
+      if (s.lastSolvedDate !== dateStr) {
+        const yday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+        s.streak = s.lastSolvedDate === yday ? (s.streak || 0) + 1 : 1;
+        s.lastSolvedDate = dateStr;
+      }
+      s.bestToday = Math.max(s.bestTodayDate === dateStr ? (s.bestToday || 0) : 0, scoreTotal);
+      s.bestTodayDate = dateStr;
+      localStorage.setItem("signalgrid_stats_v1", JSON.stringify(s));
+      return s;
+    }
 
     const gridEl = document.getElementById("grid");
     const movesVal = document.getElementById("movesVal");
     const parVal = document.getElementById("parVal");
     const timeVal = document.getElementById("timeVal");
     const powVal = document.getElementById("powVal");
+    const streakVal = document.getElementById("streakVal");
+    const bestVal = document.getElementById("bestVal");
+    const soundBtn = document.getElementById("soundBtn");
     const statusBadge = document.getElementById("statusBadge");
     const receiverTag = document.getElementById("receiverTag");
     const shareBtn = document.getElementById("shareBtn");
     const sharePreview = document.getElementById("sharePreview");
+
+    soundBtn.textContent = soundEnabled ? "Sound: ON" : "Sound: OFF";
 
     function renderTileSvg(mask, energized, locked) {
       const color = energized ? "#00f5a0" : "#516491";
@@ -205,6 +257,9 @@
 
     function render() {
       const status = evaluateBoard(board.cells);
+      const st = readStats();
+      streakVal.textContent = `${st.streak || 0}d`;
+      bestVal.textContent = st.bestTodayDate === dateStr && st.bestToday ? `${st.bestToday}` : "-";
       parVal.textContent = String(board.parMoves);
       movesVal.textContent = String(moves);
       powVal.textContent = `${status.poweredCount}/25`;
@@ -215,12 +270,15 @@
         for (let c = 0; c < board.size; c++) {
           const cell = board.cells[r][c];
           const el = document.createElement("div");
-          el.className = "tile" + (cell.locked ? " locked" : "") + (status.energized[r][c] ? " energized" : "");
+          const isSel = r === cursor.r && c === cursor.c;
+          el.className = "tile" + (cell.locked ? " locked" : "") + (status.energized[r][c] ? " energized" : "") + (isSel ? " selected" : "");
           el.innerHTML = renderTileSvg(cell.mask, status.energized[r][c], cell.locked);
           if (!cell.locked && !status.solved) {
             el.addEventListener("click", () => {
+              cursor = { r, c };
               moves++;
               rotateTile(board, r, c);
+              playTone(evaluateBoard(board.cells).energized[r][c] ? 520 : 340, 0.05);
               render();
             });
           }
@@ -229,14 +287,20 @@
       }
 
       if (status.solved) {
-        if (finishedMs === null) finishedMs = performance.now() - startMs;
+        const justSolved = finishedMs === null;
+        if (justSolved) finishedMs = performance.now() - startMs;
+        const updatedStats = recordSolveStats(
+          scoreAttempt({ solved: true, moves, elapsedMs: finishedMs, parMoves: board.parMoves, streakDays: Math.max(1, st.streak || 1) }).totalScore,
+        );
         const score = scoreAttempt({
           solved: true,
           moves,
           elapsedMs: finishedMs,
           parMoves: board.parMoves,
-          streakDays: 1,
+          streakDays: Math.max(1, updatedStats.streak || 1),
         });
+        streakVal.textContent = `${updatedStats.streak || 1}d`;
+        bestVal.textContent = `${updatedStats.bestToday}`;
         statusBadge.textContent = `SOLVED · ${score.totalScore} PTS (${score.rankTier})`;
         shareBtn.disabled = false;
         const card = formatRedditShareGrid({
@@ -249,12 +313,42 @@
         });
         sharePreview.textContent = card;
         sharePreview.style.display = "block";
+        if (justSolved) {
+          playTone(523, 0.09);
+          setTimeout(() => playTone(659, 0.09), 90);
+          setTimeout(() => playTone(784, 0.16), 180);
+        }
       } else {
         statusBadge.textContent = "ROUTING SIGNAL...";
         shareBtn.disabled = true;
         sharePreview.style.display = "none";
       }
     }
+
+    document.addEventListener("keydown", (e) => {
+      const k = e.key.toLowerCase();
+      if (k === "arrowup" || k === "w") { e.preventDefault(); cursor.r = Math.max(0, cursor.r - 1); render(); }
+      else if (k === "arrowdown" || k === "s") { e.preventDefault(); cursor.r = Math.min(board.size - 1, cursor.r + 1); render(); }
+      else if (k === "arrowleft" || k === "a") { e.preventDefault(); cursor.c = Math.max(0, cursor.c - 1); render(); }
+      else if (k === "arrowright" || k === "d") { e.preventDefault(); cursor.c = Math.min(board.size - 1, cursor.c + 1); render(); }
+      else if ((k === " " || k === "enter") && finishedMs === null) {
+        const cell = board.cells[cursor.r][cursor.c];
+        if (!cell.locked) {
+          e.preventDefault();
+          moves++;
+          rotateTile(board, cursor.r, cursor.c);
+          playTone(evaluateBoard(board.cells).energized[cursor.r][cursor.c] ? 520 : 340, 0.05);
+          render();
+        }
+      }
+    });
+
+    soundBtn.addEventListener("click", () => {
+      soundEnabled = !soundEnabled;
+      localStorage.setItem("signalgrid_sound", soundEnabled ? "on" : "off");
+      soundBtn.textContent = soundEnabled ? "Sound: ON" : "Sound: OFF";
+      if (soundEnabled) playTone(520, 0.05);
+    });
 
     document.getElementById("resetBtn").addEventListener("click", () => {
       board = generateDailyBoard(dateStr);
