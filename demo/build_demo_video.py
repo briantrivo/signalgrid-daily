@@ -123,44 +123,60 @@ def capture_screenshots(base_url: str) -> dict[str, Path]:
         if browser is None:
             raise RuntimeError("No Chromium/Chrome/Edge browser available.")
         page = browser.new_page(viewport={"width": 1280, "height": 860}, device_scale_factor=1.25)
-        page.goto(base_url, wait_until="domcontentloaded")
-        page.wait_for_timeout(1200)
+        page.goto(base_url, wait_until="networkidle")
+        page.wait_for_selector("#grid .tile", timeout=10000)
+        page.wait_for_timeout(400)
+
+        # Query deterministic solve steps for today's UTC puzzle from puzzle engine
+        node_cmd = (
+            'import("./src/dailyPuzzleEngine.mjs").then(m => {'
+            'const d = new Date().toISOString().slice(0,10);'
+            'const b = m.generateDailyBoard(d);'
+            'const steps = [];'
+            'for (let r=0; r<b.size; r++) for (let c=0; c<b.size; c++) {'
+            'const cell = b.cells[r][c];'
+            'if (cell.locked) continue;'
+            'let k = 0; let cur = cell.mask;'
+            'while (cur !== cell.solvedMask && k < 4) { cur = m.rotateMask(cur, 1); k++; }'
+            'if (k > 0) steps.push({idx: r * b.size + c, clicks: k});'
+            '}'
+            'console.log(JSON.stringify(steps));'
+            '})'
+        )
+        res = subprocess.run(["node", "-e", node_cmd], cwd=str(ROOT), capture_output=True, text=True, check=True)
+        solve_steps = json.loads(res.stdout.strip().splitlines()[-1])
 
         p1 = FRAMES_DIR / "raw_01_hook.png"
         page.screenshot(path=str(p1))
         shots["01_hook"] = p1
 
-        # Click several rotatable board tiles to demonstrate conduit alignment
-        tiles = page.locator("button.cell:not([disabled])")
-        cnt = tiles.count()
-        for i in range(min(4, cnt)):
-            tiles.nth(i).click()
-            page.wait_for_timeout(180)
+        tiles = page.locator("#grid .tile")
+        mid = max(1, len(solve_steps) // 2)
+        for st in solve_steps[:mid]:
+            for _ in range(st["clicks"]):
+                tiles.nth(st["idx"]).click()
+                page.wait_for_timeout(120)
         p2 = FRAMES_DIR / "raw_02_play.png"
         page.screenshot(path=str(p2))
         shots["02_play"] = p2
 
-        # Switch to Practice / Archive or click Previous Day if present
-        btns = page.locator("button")
-        for i in range(btns.count()):
-            txt = (btns.nth(i).inner_text() or "").lower()
-            if "practice" in txt or "prev" in txt or "archive" in txt or "seed" in txt:
-                btns.nth(i).click()
-                page.wait_for_timeout(500)
-                break
+        # Finish remaining rotations up to solved board + capture Streak/Score state
+        for st in solve_steps[mid:]:
+            for _ in range(st["clicks"]):
+                tiles.nth(st["idx"]).click()
+                page.wait_for_timeout(90)
+        page.wait_for_timeout(500)
         p3 = FRAMES_DIR / "raw_03_archive.png"
         page.screenshot(path=str(p3))
         shots["03_archive"] = p3
 
-        # Copy share card / scroll slightly to show share / controls area
-        for i in range(btns.count()):
-            txt = (btns.nth(i).inner_text() or "").lower()
-            if "share" in txt or "hint" in txt or "solve" in txt or "reset" in txt:
-                btns.nth(i).click()
-                page.wait_for_timeout(400)
-                break
-        page.evaluate("window.scrollTo(0, 180)")
-        page.wait_for_timeout(400)
+        # Trigger Copy Reddit Share Card and scroll cleanly to spotlight share preview
+        share_btn = page.locator("#shareBtn")
+        if share_btn.is_enabled():
+            share_btn.click()
+            page.wait_for_timeout(350)
+        page.evaluate("window.scrollTo(0, 140)")
+        page.wait_for_timeout(300)
         p4 = FRAMES_DIR / "raw_04_share.png"
         page.screenshot(path=str(p4))
         shots["04_share"] = p4
