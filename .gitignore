@@ -1,0 +1,7 @@
+.env
+node_modules/
+dist/
+.devvit/
+demo/frames/
+demo/audio/
+demo/*.mp4

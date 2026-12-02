@@ -5,19 +5,36 @@
     "dir": "web",
     "entrypoints": {
       "default": {
-        "html": "index.html",
+        "entry": "index.html",
         "height": "tall"
       }
     }
   },
   "server": {
-    "dir": "src",
-    "entry": "redditLeaderboardService.mjs"
+    "dir": "dist/server",
+    "entry": "index.cjs"
+  },
+  "triggers": {
+    "onAppInstall": "/internal/on-app-install"
+  },
+  "menu": {
+    "items": [
+      {
+        "label": "Create SignalGrid Daily Post",
+        "description": "Launch today's UTC SignalGrid Daily circuit puzzle",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/post-create"
+      }
+    ]
   },
   "permissions": {
     "redis": true,
     "reddit": {
       "enable": true
     }
+  },
+  "dev": {
+    "subreddit": "signalgrid_daily_dev"
   }
 }
